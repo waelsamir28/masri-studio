@@ -1,264 +1,737 @@
-import React, { useState, useEffect } from 'react';
-import { VoiceForm } from './components/SongForm'; 
+import React, { useState, useEffect, useRef } from 'react';
+import { VoiceForm } from './components/SongForm';
 import { ResultsView } from './components/ResultsView';
-import { LoginScreen } from './components/LoginScreen';
-import { AdminPanel, AppSettings } from './components/AdminPanel';
-import { Navbar } from './components/Navbar';
-import { HomePage } from './components/HomePage';
-import { SplashScreen } from './components/SplashScreen';
-import { AudioPlayerModal } from './components/AudioPlayerModal';
-import { InstallPrompt } from './components/InstallPrompt';
-import { AppInfoModal } from './components/AppInfoModal';
-import { ToastContainer } from './components/ToastContainer';
-import { ApiKeyModal } from './components/ApiKeyModal';
-import { AIAssistant } from './components/AIAssistant';
-import { VoiceCloningModal } from './components/VoiceCloningModal';
-import { Dashboard } from './components/Dashboard';
-import { TeamWorkspace } from './components/TeamWorkspace';
-import { SubscriptionPlans } from './components/SubscriptionPlans';
-import { GeneratedSpeech, GenerationState, VoicePreset, VoiceActor, ClonedVoice, Folder } from './types';
-import { generateSpeech } from './services/geminiService';
-import { requestNotificationPermission, showBrowserNotification, addToast, playNotificationSound } from './services/notificationService';
+import { VoiceLibraryView } from './components/VoiceLibraryView';
+import { TemplatesSection } from './components/TemplatesSection';
+import { DictionaryModal } from './components/DictionaryModal';
+import { BatchModal } from './components/BatchModal';
+import { PersonasModal } from './components/PersonasModal';
+import { BackupModal } from './components/BackupModal';
+import { ScriptTemplate } from './data/scriptTemplates';
+import {
+  GeneratedSpeech,
+  GenerationState,
+  VoicePreset,
+  VoiceActor,
+  DialectId,
+  DialogueTurn,
+  SpeakerKey,
+  BackgroundTrackId,
+  VoiceFilterId,
+  VoicePersona,
+  StudioFolder,
+  PronunciationRule,
+  VOICE_ACTORS,
+  VOICE_PRESETS,
+} from './types';
+import {
+  generateSpeechWithBlob,
+  generateDialogueSpeech,
+  generateMultiSpeakerSpeech,
+  applyPronunciationDictionary,
+} from './services/geminiService';
+import {
+  saveRecordingToDB,
+  updateRecordingMetaInDB,
+  loadRecordingsFromDB,
+  deleteRecordingFromDB,
+  clearAllRecordingsFromDB,
+  loadFavoriteActorIds,
+  saveFavoriteActorIds,
+  loadCustomPreviewText,
+  saveCustomPreviewText,
+  loadOutroTag,
+  saveOutroTag,
+  loadDictionaryRules,
+  saveDictionaryRules,
+  loadFolders,
+  saveFolders,
+  loadPersonas,
+  savePersonas,
+} from './services/storage';
 
-const THEMES: Record<string, { name: string; nameAr: string; class: string }> = {
-  ocean: { name: 'Ocean Deep', nameAr: 'محيط عميق', class: '' },
-  warm: { name: 'Warm Sunset', nameAr: 'غروب دافئ', class: 'theme-warm' },
-  forest: { name: 'Forest Night', nameAr: 'غابة ليلية', class: 'theme-forest' },
-  neon: { name: 'Neon Night', nameAr: 'نيون ليلي', class: 'theme-neon' },
-  light: { name: 'Light Mode', nameAr: 'الوضع النهاري', class: 'theme-light' },
-};
-
-const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'ocean',
-  accentColor: '#06b6d4',
-  bannerUrl: '',
-  showBanner: true,
-  buttonStyle: 'soft',
-  fontSize: 'medium',
-  appName: 'MASRI Studio',
-  appDescription: 'ستوديو مصر',
-  navItems: [
-    { id: 'home', label: 'Home', labelAr: 'الرئيسية', icon: 'fa-house', visible: true },
-    { id: 'studio', label: 'Studio', labelAr: 'الاستوديو', icon: 'fa-microphone', visible: true },
-    { id: 'history', label: 'History', labelAr: 'السجل', icon: 'fa-clock-rotate-left', visible: true },
-    { id: 'library', label: 'Library', labelAr: 'المكتبة', icon: 'fa-book', visible: true },
-    { id: 'dashboard', label: 'Dashboard', labelAr: 'التحكم', icon: 'fa-chart-line', visible: true },
-  ]
-};
-
-const applyTheme = (themeKey: string) => {
-  document.body.className = '';
-  const cls = THEMES[themeKey]?.class;
-  if (cls) document.body.classList.add(cls);
-};
+type StudioTab = 'STUDIO' | 'TEMPLATES' | 'VOICES' | 'RECORDINGS';
 
 const App: React.FC = () => {
-  const [showSplash, setShowSplash] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [currentUser, setCurrentUser] = useState('');
-  const [isAdmin, setIsAdmin] = useState(false);
   const [status, setStatus] = useState<GenerationState>(GenerationState.IDLE);
   const [history, setHistory] = useState<GeneratedSpeech[]>([]);
-  const [favorites, setFavorites] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState<StudioTab>('STUDIO');
+  const [text, setText] = useState('');
+  const [selectedActorId, setSelectedActorId] = useState<string>(VOICE_ACTORS[0].id);
+  const [selectedCategory, setSelectedCategory] = useState<string>('GENERAL');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>('p_natural');
+  const [customTone, setCustomTone] = useState('');
+  const [selectedDialect, setSelectedDialect] = useState<DialectId>('cairo');
+  const [bgTrack, setBgTrack] = useState<BackgroundTrackId>('none');
+  const [bgVolume, setBgVolume] = useState<number>(0.16);
+  const [filterId, setFilterId] = useState<VoiceFilterId>('clean');
+  const [masterEnabled, setMasterEnabled] = useState<boolean>(false);
   const [lang, setLang] = useState<'en' | 'ar'>('ar');
-  const [currentPage, setCurrentPage] = useState('home');
-  const [showAdmin, setShowAdmin] = useState(false);
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [showAppInfo, setShowAppInfo] = useState(false);
-  const [playingSpeech, setPlayingSpeech] = useState<GeneratedSpeech | null>(null);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  
-  // New features state
-  const [showAIAssistant, setShowAIAssistant] = useState(false);
-  const [showVoiceCloning, setShowVoiceCloning] = useState(false);
-  const [showTeam, setShowTeam] = useState(false);
-  const [showSubscription, setShowSubscription] = useState(false);
-  const [clonedVoices, setClonedVoices] = useState<ClonedVoice[]>([]);
-  const [folders, setFolders] = useState<Folder[]>([]);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Persisted Preferences
+  const [favoriteActorIds, setFavoriteActorIds] = useState<string[]>(() => loadFavoriteActorIds());
+  const [previewText, setPreviewText] = useState<string>(() => loadCustomPreviewText());
+  const [outroTag, setOutroTag] = useState<string>(() => loadOutroTag());
+  const [dictionaryRules, setDictionaryRules] = useState<PronunciationRule[]>(() => loadDictionaryRules());
+  const [folders, setFolders] = useState<StudioFolder[]>(() => loadFolders());
+  const [personas, setPersonas] = useState<VoicePersona[]>(() => loadPersonas());
+
+  // Modals
+  const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+  const [isBatchOpen, setIsBatchOpen] = useState(false);
+  const [isPersonasOpen, setIsPersonasOpen] = useState(false);
+  const [isBackupOpen, setIsBackupOpen] = useState(false);
+
+  const scriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('masri-current-user');
-    if (savedUser) { const user = JSON.parse(savedUser); setIsAuthenticated(true); setCurrentUser(user.username); setIsAdmin(user.role === 'admin'); }
+    const savedTheme = localStorage.getItem('masri-theme') as 'dark' | 'light' | null;
+    const initialTheme = savedTheme || 'dark';
+    setTheme(initialTheme);
+    if (initialTheme === 'dark') document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
 
-    const savedSettings = localStorage.getItem('masri-settings');
-    if (savedSettings) { const parsed = JSON.parse(savedSettings); setSettings({ ...DEFAULT_SETTINGS, ...parsed }); applyTheme(parsed.theme || 'ocean'); }
-
-    const savedLang = localStorage.getItem('masri-lang');
-    if (savedLang) setLang(savedLang as 'en' | 'ar');
-
-    const savedHistory = localStorage.getItem('masri-history');
-    if (savedHistory) { try { setHistory(JSON.parse(savedHistory)); } catch(e) {} }
-    const savedFavorites = localStorage.getItem('masri-favorites');
-    if (savedFavorites) { try { setFavorites(JSON.parse(savedFavorites)); } catch(e) {} }
-    
-    const savedClonedVoices = localStorage.getItem('masri-cloned-voices');
-    if (savedClonedVoices) { try { setClonedVoices(JSON.parse(savedClonedVoices)); } catch(e) {} }
-    const savedFolders = localStorage.getItem('masri-folders');
-    if (savedFolders) { try { setFolders(JSON.parse(savedFolders)); } catch(e) {} }
-    
-    if (savedUser) requestNotificationPermission();
+    loadRecordingsFromDB().then((saved) => {
+      if (saved.length > 0) setHistory(saved);
+    });
   }, []);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--color-accent', settings.accentColor);
-    document.documentElement.style.setProperty('--color-accent-dim', settings.accentColor);
-    document.documentElement.style.setProperty('--color-accent-soft', settings.accentColor + '1F');
-    document.documentElement.style.setProperty('--color-accent-glow', settings.accentColor + '26');
-  }, [settings.accentColor]);
+    document.documentElement.lang = lang;
+  }, [lang]);
 
-  useEffect(() => {
-    const sizes = { small: '14px', medium: '16px', large: '18px' };
-    document.documentElement.style.fontSize = sizes[settings.fontSize];
-  }, [settings.fontSize]);
-
-  useEffect(() => { if (history.length > 0) localStorage.setItem('masri-history', JSON.stringify(history.slice(0, 100))); }, [history]);
-  useEffect(() => { localStorage.setItem('masri-favorites', JSON.stringify(favorites)); }, [favorites]);
-  useEffect(() => { localStorage.setItem('masri-cloned-voices', JSON.stringify(clonedVoices)); }, [clonedVoices]);
-  useEffect(() => { localStorage.setItem('masri-folders', JSON.stringify(folders)); }, [folders]);
-  useEffect(() => { if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(() => {}); } }, []);
-
-  const handleLogin = (username: string) => {
-    setIsAuthenticated(true); setCurrentUser(username); setIsAdmin(username === 'admin');
-    requestNotificationPermission();
-    addToast('success', lang === 'ar' ? 'مرحباً!' : 'Welcome!', lang === 'ar' ? `أهلاً ${username}` : `Welcome ${username}`);
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    localStorage.setItem('masri-theme', nextTheme);
+    if (nextTheme === 'dark') document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
   };
 
-  const handleLogout = () => { localStorage.removeItem('masri-current-user'); setIsAuthenticated(false); setCurrentUser(''); setIsAdmin(false); setShowAdmin(false); setCurrentPage('home'); };
-
-  const handleSaveSettings = (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    applyTheme(newSettings.theme);
-    localStorage.setItem('masri-settings', JSON.stringify(newSettings));
+  const handleToggleFavoriteActor = (actorId: string) => {
+    setFavoriteActorIds((prev) => {
+      const next = prev.includes(actorId) ? prev.filter((id) => id !== actorId) : [...prev, actorId];
+      saveFavoriteActorIds(next);
+      return next;
+    });
   };
 
-  const toggleLang = () => { const nl = lang === 'en' ? 'ar' : 'en'; setLang(nl); localStorage.setItem('masri-lang', nl); };
-  const toggleFavorite = (id: string) => { setFavorites(prev => prev.includes(id) ? prev.filter(f => f !== id) : [...prev, id]); };
+  const handleChangePreviewText = (val: string) => {
+    setPreviewText(val);
+    saveCustomPreviewText(val);
+  };
 
-  const handleGenerate = async (text: string, actor: VoiceActor, preset: VoicePreset | null, customTone: string) => {
+  const handleChangeOutroTag = (val: string) => {
+    setOutroTag(val);
+    saveOutroTag(val);
+  };
+
+  const handleChangeDictionaryRules = (rules: PronunciationRule[]) => {
+    setDictionaryRules(rules);
+    saveDictionaryRules(rules);
+  };
+
+  const handleBackupRestored = () => {
+    setFavoriteActorIds(loadFavoriteActorIds());
+    setPreviewText(loadCustomPreviewText());
+    setOutroTag(loadOutroTag());
+    setDictionaryRules(loadDictionaryRules());
+    setFolders(loadFolders());
+    setPersonas(loadPersonas());
+    loadRecordingsFromDB().then((saved) => setHistory(saved));
+  };
+
+  const handleCreateFolder = (name: string) => {
+    const newFolder: StudioFolder = { id: `folder_${Date.now()}`, name };
+    setFolders((prev) => {
+      const next = [...prev, newFolder];
+      saveFolders(next);
+      return next;
+    });
+  };
+
+  const handleMoveToFolder = (speechId: string, folderId: string) => {
+    setHistory((prev) =>
+      prev.map((item) => {
+        if (item.id !== speechId) return item;
+        const updated = { ...item, folderId };
+        updateRecordingMetaInDB(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleImportAudioFile = (file: File, folderId: string) => {
+    const importedSpeech: GeneratedSpeech = {
+      id: `imp_${Date.now()}`,
+      text: file.name.replace(/\.[^/.]+$/, ''),
+      actor: VOICE_ACTORS[0],
+      preset: null,
+      isImported: true,
+      folderId,
+      audioUrl: URL.createObjectURL(file),
+      timestamp: Date.now(),
+    };
+    setHistory((prev) => [importedSpeech, ...prev]);
+    saveRecordingToDB(importedSpeech, file);
+  };
+
+  const handleSavePersona = (persona: VoicePersona) => {
+    setPersonas((prev) => {
+      const next = [persona, ...prev];
+      savePersonas(next);
+      return next;
+    });
+  };
+
+  const handleApplyPersona = (p: VoicePersona) => {
+    setSelectedActorId(p.actorId);
+    setSelectedDialect(p.dialect);
+    if (p.presetId) {
+      const found = VOICE_PRESETS.find((pr) => pr.id === p.presetId);
+      if (found) {
+        setSelectedCategory(found.category);
+        setSelectedPresetId(found.id);
+      }
+    } else {
+      setSelectedPresetId(null);
+    }
+    setCustomTone(p.customTone || '');
+    setBgTrack(p.bgTrack);
+    setBgVolume(p.bgVolume);
+    setFilterId(p.filterId);
+    setMasterEnabled(p.masterEnabled);
+    setActiveTab('STUDIO');
+  };
+
+  const handleDeletePersona = (id: string) => {
+    setPersonas((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      savePersonas(next);
+      return next;
+    });
+  };
+
+  const handleGenerate = async (
+    scriptText: string,
+    actor: VoiceActor,
+    preset: VoicePreset | null,
+    toneOverride: string,
+    selectedBg: BackgroundTrackId,
+    selectedBgVol: number,
+    selectedFilter: VoiceFilterId,
+    selectedMaster: boolean
+  ) => {
     setStatus(GenerationState.GENERATING);
-    addToast('info', lang === 'ar' ? 'جاري التوليد...' : 'Generating...', lang === 'ar' ? `بصوت ${lang === 'ar' ? actor.nameAr : actor.name}` : `With ${actor.name}`);
+    setErrorMessage(null);
     try {
-      const t0 = Date.now();
-      const audioUrl = await generateSpeech(text, actor, preset, customTone);
-      const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-      const newSpeech: GeneratedSpeech = { id: Date.now().toString(), text, actor, preset, customTone: customTone || undefined, audioUrl, timestamp: Date.now() };
-      setHistory(prev => [newSpeech, ...prev]);
+      const processedText = applyPronunciationDictionary(scriptText, dictionaryRules);
+      const { blob, url } = await generateSpeechWithBlob(processedText, actor, preset, toneOverride, selectedDialect);
+      const newSpeech: GeneratedSpeech = {
+        id: Date.now().toString(),
+        text: scriptText,
+        actor,
+        preset,
+        customTone: toneOverride || undefined,
+        dialect: selectedDialect,
+        folderId: folders[0]?.id || 'folder_general',
+        bgTrack: selectedBg,
+        bgVolume: selectedBgVol,
+        filterId: selectedFilter,
+        masterEnabled: selectedMaster,
+        audioUrl: url,
+        timestamp: Date.now(),
+      };
+      setHistory((prev) => [newSpeech, ...prev]);
+      saveRecordingToDB(newSpeech, blob);
       setStatus(GenerationState.COMPLETED);
-      setPlayingSpeech(newSpeech); // Show audio player modal
-      addToast('success', lang === 'ar' ? 'تم ✓' : 'Done ✓', lang === 'ar' ? `في ${elapsed} ثانية` : `${elapsed}s`);
-      showBrowserNotification('MASRI Studio', lang === 'ar' ? `تم في ${elapsed} ثانية` : `Done in ${elapsed}s`);
-      playNotificationSound('success');
     } catch (err: any) {
+      console.error(err);
       setStatus(GenerationState.ERROR);
-      addToast('error', lang === 'ar' ? 'خطأ!' : 'Error!', err.message || 'Failed');
-      playNotificationSound('error');
+      setErrorMessage(err.message || (lang === 'ar' ? 'حدث خطأ غير متوقع.' : 'An unexpected error occurred.'));
+      setTimeout(() => setErrorMessage(null), 7000);
     }
   };
 
-  const handleDelete = (id: string) => { setHistory(prev => prev.filter(i => i.id !== id)); setFavorites(prev => prev.filter(f => f !== id)); };
-  const handleBatchGenerated = (speeches: GeneratedSpeech[]) => { setHistory(prev => [...speeches, ...prev]); };
-  const handleCloneVoice = (voice: ClonedVoice) => { setClonedVoices(prev => [voice, ...prev]); };
-  const handleAITextUse = (text: string) => { setCurrentPage('studio'); addToast('info', lang === 'ar' ? 'استخدم النص في الاستوديو' : 'Use text in studio', text.substring(0, 30) + '...'); };
+  const handleGenerateDialogue = async (
+    turns: DialogueTurn[],
+    actorA: VoiceActor,
+    actorB: VoiceActor,
+    dialectA: DialectId,
+    dialectB: DialectId,
+    toneA: string,
+    toneB: string,
+    selectedBg: BackgroundTrackId,
+    selectedBgVol: number,
+    selectedFilter: VoiceFilterId,
+    selectedMaster: boolean
+  ) => {
+    setStatus(GenerationState.GENERATING);
+    setErrorMessage(null);
+    try {
+      const { blob, url } = await generateDialogueSpeech(turns, actorA, actorB, dialectA, dialectB, toneA, toneB);
+      const summaryText = turns
+        .filter((t) => t.text.trim())
+        .map((t) => `${t.speaker === 'A' ? actorA.nameAr : actorB.nameAr}: ${t.text.trim()}`)
+        .join(' — ');
 
-  const getUsers = () => {
-    const u = localStorage.getItem('masri-users');
-    return u ? JSON.parse(u) : [];
+      const newSpeech: GeneratedSpeech = {
+        id: Date.now().toString(),
+        text: summaryText,
+        actor: actorA,
+        secondActor: actorB,
+        preset: null,
+        dialect: dialectA,
+        secondDialect: dialectB,
+        isDialogue: true,
+        folderId: 'folder_podcast',
+        bgTrack: selectedBg,
+        bgVolume: selectedBgVol,
+        filterId: selectedFilter,
+        masterEnabled: selectedMaster,
+        audioUrl: url,
+        timestamp: Date.now(),
+      };
+      setHistory((prev) => [newSpeech, ...prev]);
+      saveRecordingToDB(newSpeech, blob);
+      setStatus(GenerationState.COMPLETED);
+    } catch (err: any) {
+      console.error(err);
+      setStatus(GenerationState.ERROR);
+      setErrorMessage(err.message || (lang === 'ar' ? 'تعذر توليد الحوار.' : 'Dialogue generation failed.'));
+      setTimeout(() => setErrorMessage(null), 7000);
+    }
   };
 
-  const stats = {
-    members: getUsers().length + 1, // +1 for admin
-    generations: history.length,
-    favorites: favorites.length,
+  const handleGenerateMultiDialogue = async (
+    turns: DialogueTurn[],
+    speakers: Array<{ key: SpeakerKey; actor: VoiceActor; dialect: DialectId; tone: string }>,
+    selectedBg: BackgroundTrackId,
+    selectedBgVol: number,
+    selectedFilter: VoiceFilterId,
+    selectedMaster: boolean
+  ) => {
+    setStatus(GenerationState.GENERATING);
+    setErrorMessage(null);
+    try {
+      const { blob, url } = await generateMultiSpeakerSpeech(turns, speakers);
+      const spkMap = new Map(speakers.map((s) => [s.key, s]));
+      const summaryText = turns
+        .filter((t) => t.text.trim())
+        .map((t) => `${spkMap.get(t.speaker)?.actor.nameAr || speakers[0].actor.nameAr}: ${t.text.trim()}`)
+        .join(' — ');
+      const castSummary = speakers.map((s) => (lang === 'ar' ? s.actor.nameAr : s.actor.name)).join(' × ');
+
+      const newSpeech: GeneratedSpeech = {
+        id: Date.now().toString(),
+        text: summaryText,
+        actor: speakers[0].actor,
+        secondActor: speakers[1]?.actor,
+        castSummary,
+        preset: null,
+        dialect: speakers[0].dialect,
+        secondDialect: speakers[1]?.dialect,
+        isDialogue: true,
+        folderId: 'folder_podcast',
+        bgTrack: selectedBg,
+        bgVolume: selectedBgVol,
+        filterId: selectedFilter,
+        masterEnabled: selectedMaster,
+        audioUrl: url,
+        timestamp: Date.now(),
+      };
+      setHistory((prev) => [newSpeech, ...prev]);
+      saveRecordingToDB(newSpeech, blob);
+      setStatus(GenerationState.COMPLETED);
+    } catch (err: any) {
+      console.error(err);
+      setStatus(GenerationState.ERROR);
+      setErrorMessage(err.message || (lang === 'ar' ? 'تعذر توليد الحوار الدرامي.' : 'Drama generation failed.'));
+      setTimeout(() => setErrorMessage(null), 7000);
+    }
   };
 
-  // Show Splash Screen first
-  if (showSplash) {
-    return <SplashScreen appName={settings.appName} onComplete={() => setShowSplash(false)} />;
-  }
+  const handleGenerateAbcVariants = async (
+    scriptText: string,
+    actor: VoiceActor,
+    dialect: DialectId,
+    selectedBg: BackgroundTrackId,
+    selectedBgVol: number,
+    selectedFilter: VoiceFilterId,
+    selectedMaster: boolean
+  ) => {
+    if (!scriptText.trim()) return;
+    setStatus(GenerationState.GENERATING);
+    setErrorMessage(null);
+    const variants: Array<{ label: string; tone: string }> = [
+      { label: 'نسخة A — هادي وطبيعي', tone: 'calm, natural, friendly everyday Egyptian Arabic' },
+      { label: 'نسخة B — إعلاني حماسي', tone: 'vibrant, energetic, fast persuasive commercial Egyptian Arabic' },
+      { label: 'نسخة C — درامي مؤثر', tone: 'deep, emotional, cinematic dramatic Egyptian Arabic with expressive pauses' },
+    ];
+    try {
+      const processedText = applyPronunciationDictionary(scriptText, dictionaryRules);
+      let createdCount = 0;
+      for (const v of variants) {
+        const { blob, url } = await generateSpeechWithBlob(processedText, actor, null, v.tone, dialect);
+        const takeSpeech: GeneratedSpeech = {
+          id: `${Date.now()}_${createdCount}`,
+          text: scriptText,
+          actor,
+          preset: null,
+          customTone: v.tone,
+          takeVariant: v.label,
+          dialect,
+          folderId: folders[0]?.id || 'folder_ads',
+          bgTrack: selectedBg,
+          bgVolume: selectedBgVol,
+          filterId: selectedFilter,
+          masterEnabled: selectedMaster,
+          audioUrl: url,
+          timestamp: Date.now() + createdCount,
+        };
+        setHistory((prev) => [takeSpeech, ...prev]);
+        saveRecordingToDB(takeSpeech, blob);
+        createdCount++;
+      }
+      setStatus(GenerationState.COMPLETED);
+    } catch (err: any) {
+      console.error(err);
+      setStatus(GenerationState.ERROR);
+      setErrorMessage(err.message || (lang === 'ar' ? 'تعذر توليد النسخ الثلاث.' : 'Failed to generate A/B/C variants.'));
+      setTimeout(() => setErrorMessage(null), 7000);
+    }
+  };
 
-  if (!isAuthenticated) return <LoginScreen onLogin={handleLogin} lang={lang} />;
-  if (showAdmin && isAdmin) return <AdminPanel lang={lang} settings={settings} onSaveSettings={handleSaveSettings} onClose={() => setShowAdmin(false)} onLogout={handleLogout} />;
+  const handleBatchItemCreated = (speech: GeneratedSpeech, blob: Blob) => {
+    setHistory((prev) => [speech, ...prev]);
+    saveRecordingToDB(speech, blob);
+  };
+
+  const handleToggleFavoriteRecording = (id: string) => {
+    setHistory((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const updated = { ...item, isFavorite: !item.isFavorite };
+        updateRecordingMetaInDB(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleSaveMerged = (blob: Blob, selectedItems: GeneratedSpeech[]) => {
+    const mergedSpeech: GeneratedSpeech = {
+      id: `merged_${Date.now()}`,
+      text: selectedItems.map((i) => i.text).join(' | '),
+      actor: selectedItems[0].actor,
+      preset: null,
+      isMerged: true,
+      folderId: folders[0]?.id || 'folder_general',
+      audioUrl: URL.createObjectURL(blob),
+      timestamp: Date.now(),
+    };
+    setHistory((prev) => [mergedSpeech, ...prev]);
+    saveRecordingToDB(mergedSpeech, blob);
+  };
+
+  const handleDelete = (id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    deleteRecordingFromDB(id);
+  };
+
+  const handleClearAll = () => {
+    setHistory([]);
+    clearAllRecordingsFromDB();
+  };
+
+  const handleJumpToStudio = () => {
+    setActiveTab('STUDIO');
+    setTimeout(() => scriptTextareaRef.current?.focus(), 60);
+  };
+
+  const handleSelectActorFromLibrary = (actorId: string) => {
+    setSelectedActorId(actorId);
+    setActiveTab('STUDIO');
+    setTimeout(() => scriptTextareaRef.current?.focus(), 60);
+  };
+
+  const handleApplyTemplate = (template: ScriptTemplate, mode: 'replace' | 'append') => {
+    if (mode === 'replace') setText(template.text);
+    else setText((prev) => (prev.trim() ? `${prev.trim()}\n${template.text}` : template.text));
+
+    if (template.recommendedPresetId && mode === 'replace') {
+      const preset = VOICE_PRESETS.find((p) => p.id === template.recommendedPresetId);
+      if (preset) {
+        setSelectedCategory(preset.category);
+        setSelectedPresetId(preset.id);
+        setCustomTone('');
+      }
+    }
+    setActiveTab('STUDIO');
+    setTimeout(() => scriptTextareaRef.current?.focus(), 60);
+  };
 
   return (
-    <div className={`min-h-screen flex flex-col relative ${lang === 'ar' ? 'dir-rtl' : ''}`} dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-      <ToastContainer />
-      <ApiKeyModal isOpen={showApiKey} onClose={() => setShowApiKey(false)} lang={lang} />
-      <AudioPlayerModal speech={playingSpeech} onClose={() => setPlayingSpeech(null)} lang={lang} />
-      <AppInfoModal isOpen={showAppInfo} onClose={() => setShowAppInfo(false)} lang={lang} stats={stats} />
-      <InstallPrompt lang={lang} />
-      
-      {/* New Feature Modals */}
-      {showAIAssistant && <AIAssistant lang={lang} onClose={() => setShowAIAssistant(false)} onUseText={handleAITextUse} />}
-      {showVoiceCloning && <VoiceCloningModal lang={lang} onClose={() => setShowVoiceCloning(false)} onClone={handleCloneVoice} />}
-      {showTeam && <TeamWorkspace lang={lang} onClose={() => setShowTeam(false)} />}
-      {showSubscription && <SubscriptionPlans lang={lang} onClose={() => setShowSubscription(false)} />}
-
-      <Navbar lang={lang} currentUser={currentUser} isAdmin={isAdmin} onToggleLang={toggleLang} onLogout={handleLogout} onOpenAdmin={() => setShowAdmin(true)} onOpenApiKey={() => setShowApiKey(true)} onNavigate={setCurrentPage} currentPage={currentPage} navItems={settings.navItems} appName={settings.appName} />
-
-      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-6 relative z-10 pb-24">
-        {currentPage === 'home' && <HomePage lang={lang} appName={settings.appName} onNavigate={setCurrentPage} />}
-        {currentPage === 'studio' && <div className="w-full max-w-2xl mx-auto animate-fade-in"><VoiceForm onSubmit={handleGenerate} isLoading={status === GenerationState.GENERATING} lang={lang} onBatchGenerated={handleBatchGenerated} /></div>}
-        {currentPage === 'history' && (
-          <div className="w-full max-w-2xl mx-auto animate-fade-in">
-            <div className="flex items-center gap-3 mb-5"><div className="w-10 h-10 rounded-xl icon-3d-cyan icon-3d flex items-center justify-center"><i className="fas fa-clock-rotate-left"></i></div><div><h2 className="text-base font-bold text-txt-primary">{lang === 'ar' ? 'السجل' : 'History'}</h2><p className="text-[10px] text-txt-muted">{lang === 'ar' ? `${history.length} تسجيل` : `${history.length} recordings`}</p></div></div>
-            <ResultsView history={history} onDelete={handleDelete} lang={lang} favorites={favorites} onToggleFavorite={toggleFavorite} />
-            {history.length === 0 && <div className="win11-card p-10 text-center"><div className="w-16 h-16 rounded-2xl bg-surface2 flex items-center justify-center mx-auto mb-4"><i className="fas fa-inbox text-txt-muted text-2xl"></i></div><p className="text-txt-muted text-sm mb-4">{lang === 'ar' ? 'لا توجد تسجيلات' : 'No recordings'}</p><button onClick={() => setCurrentPage('studio')} className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-cyan-500 to-cyan-700 text-white text-sm font-bold hover:scale-105 transition-transform"><i className="fas fa-plus ml-2"></i>{lang === 'ar' ? 'تسجيل جديد' : 'New Recording'}</button></div>}
+    <div className="min-h-screen flex flex-col bg-canvas text-ink-primary font-sans" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+      {errorMessage && (
+        <div role="alert" className="fixed top-20 left-1/2 -translate-x-1/2 z-[100] w-[92%] max-w-lg animate-toast-enter">
+          <div className="bg-panel border-2 border-signal text-ink-primary px-4 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3">
+            <i className="fas fa-circle-exclamation text-signal text-base shrink-0" />
+            <div className="flex-1 text-sm font-extrabold">{errorMessage}</div>
+            <button type="button" onClick={() => setErrorMessage(null)} className="btn-tactile text-ink-muted hover:text-ink-primary p-1">
+              <i className="fas fa-times text-sm" />
+            </button>
           </div>
-        )}
-        {currentPage === 'library' && (
-          <div className="w-full max-w-2xl mx-auto animate-fade-in">
-            <div className="flex items-center gap-3 mb-5"><div className="w-10 h-10 rounded-xl icon-3d-pink icon-3d flex items-center justify-center"><i className="fas fa-book"></i></div><div><h2 className="text-base font-bold text-txt-primary">{lang === 'ar' ? 'مكتبتي' : 'Library'}</h2><p className="text-[10px] text-txt-muted">{favorites.length} {lang === 'ar' ? 'مفضلة' : 'favorites'}</p></div></div>
-            {favorites.length > 0 ? <ResultsView history={history.filter(h => favorites.includes(h.id))} onDelete={handleDelete} lang={lang} favorites={favorites} onToggleFavorite={toggleFavorite} /> : <div className="win11-card p-10 text-center"><div className="w-16 h-16 rounded-2xl bg-surface2 flex items-center justify-center mx-auto mb-4"><i className="fas fa-book-open text-txt-muted text-2xl"></i></div><p className="text-txt-muted text-sm">{lang === 'ar' ? 'اضغط القلب لإضافة تسجيلات' : 'Press heart to add recordings'}</p></div>}
+        </div>
+      )}
+
+      {/* STRICT 3-ZONE TOP BAR */}
+      <header className="sticky top-0 z-40 h-16 bg-panel/95 backdrop-blur-md border-b border-line-strong">
+        <div className="max-w-[1400px] mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6 sm:gap-8">
+          <button type="button" onClick={() => setActiveTab('STUDIO')} className="font-display font-black text-xl tracking-tight text-ink-primary whitespace-nowrap shrink-0 flex items-center gap-2.5">
+            <svg width="22" height="22" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="shrink-0">
+              <rect x="2" y="7" width="2.8" height="6" rx="1.4" fill="currentColor" opacity="0.5" />
+              <rect x="6.5" y="2.5" width="2.8" height="15" rx="1.4" fill="var(--accent)" />
+              <rect x="11" y="5" width="2.8" height="10" rx="1.4" fill="currentColor" opacity="0.85" />
+              <rect x="15.5" y="7.5" width="2.8" height="5" rx="1.4" fill="currentColor" opacity="0.5" />
+            </svg>
+            <span>{lang === 'ar' ? 'ستوديو مصري' : 'Masri Studio'}</span>
+          </button>
+
+          <nav className="flex items-center gap-5 sm:gap-7 h-full overflow-x-auto no-scrollbar">
+            {([
+              { id: 'STUDIO', ar: 'الاستوديو', en: 'Studio' },
+              { id: 'TEMPLATES', ar: 'القوالب', en: 'Templates' },
+              { id: 'VOICES', ar: 'الأصوات', en: 'Voices' },
+              { id: 'RECORDINGS', ar: 'التسجيلات', en: 'Recordings' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`h-full border-b-[3px] text-sm font-extrabold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  activeTab === tab.id ? 'border-signal text-ink-primary' : 'border-transparent text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                <span>{lang === 'ar' ? tab.ar : tab.en}</span>
+                {tab.id === 'RECORDINGS' && history.length > 0 && (
+                  <span className="font-mono text-xs text-signal font-bold tabular-nums">({history.length})</span>
+                )}
+              </button>
+            ))}
+          </nav>
+
+          <button type="button" onClick={handleJumpToStudio} className="btn-tactile hidden sm:inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-signal text-signal-ink hover:bg-signal-hover shadow-cta text-xs font-extrabold whitespace-nowrap shrink-0">
+            <i className="fas fa-plus text-[11px]" />
+            <span>{lang === 'ar' ? 'تسجيل جديد' : 'New Take'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Utility Strip */}
+      <div className="border-b border-line bg-canvas">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-11 flex items-center justify-between gap-4">
+          <div className="text-xs font-bold text-ink-muted flex items-center gap-2 min-w-0 truncate">
+            <span>{lang === 'ar' ? 'مساحة العمل' : 'Workspace'}</span>
+            <span>/</span>
+            <span className="text-ink-primary font-extrabold truncate">
+              {activeTab === 'STUDIO' ? (lang === 'ar' ? 'وحدة التسجيل' : 'Recording Desk') : activeTab === 'TEMPLATES' ? (lang === 'ar' ? 'القوالب' : 'Templates') : activeTab === 'VOICES' ? (lang === 'ar' ? 'مكتبة الأصوات' : 'Voice Library') : (lang === 'ar' ? 'المشاريع والأرشيف' : 'Projects & Archive')}
+            </span>
           </div>
-        )}
-        {currentPage === 'dashboard' && (
-          <Dashboard lang={lang} history={history} favorites={favorites} folders={folders} clonedVoices={clonedVoices} onNavigate={setCurrentPage} onToggleFavorite={toggleFavorite} onDelete={handleDelete} onPlayAudio={setPlayingSpeech} />
-        )}
-      </main>
 
-      {/* Floating Action Buttons */}
-      <div className="fixed bottom-20 right-4 flex flex-col gap-2 z-50">
-        {/* AI Assistant Button */}
-        <button onClick={() => setShowAIAssistant(true)} className="w-12 h-12 rounded-full bg-gradient-to-br from-purple-500 to-purple-700 text-white flex items-center justify-center shadow-xl shadow-purple-500/30 hover:scale-110 transition-transform animate-glow-pulse" title={lang === 'ar' ? 'المساعد الذكي' : 'AI Assistant'} style={{ boxShadow: '0 0 20px rgba(168,85,247,0.3)' }}>
-          <i className="fas fa-robot text-lg"></i>
-        </button>
-        {/* Voice Cloning Button */}
-        <button onClick={() => setShowVoiceCloning(true)} className="w-12 h-12 rounded-full bg-gradient-to-br from-pink-500 to-rose-600 text-white flex items-center justify-center shadow-xl shadow-pink-500/30 hover:scale-110 transition-transform" title={lang === 'ar' ? 'استنساخ صوت' : 'Voice Cloning'}>
-          <i className="fas fa-fingerprint text-lg"></i>
-        </button>
-        {/* App Info Button */}
-        <button onClick={() => setShowAppInfo(true)} className="w-12 h-12 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white flex items-center justify-center shadow-xl shadow-cyan-500/30 hover:scale-110 transition-transform fab-button" title={lang === 'ar' ? 'معلومات التطبيق' : 'App Info'}>
-          <i className="fas fa-info text-lg"></i>
-        </button>
-      </div>
-
-      {/* Quick Action Bar - Bottom */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-gradient-to-t from-primary via-primary/98 to-primary/90 backdrop-blur-xl border-t border-border">
-        <div className="max-w-3xl mx-auto px-4 py-2 flex items-center justify-around">
-          <button onClick={() => setShowSubscription(true)} className="flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl hover:bg-surface2/50 transition-all">
-            <i className="fas fa-crown text-yellow-400 text-sm"></i>
-            <span className="text-[8px] font-bold text-txt-muted">{lang === 'ar' ? 'الاشتراك' : 'Subscribe'}</span>
-          </button>
-          <button onClick={() => setShowTeam(true)} className="flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl hover:bg-surface2/50 transition-all">
-            <i className="fas fa-users text-blue-400 text-sm"></i>
-            <span className="text-[8px] font-bold text-txt-muted">{lang === 'ar' ? 'الفريق' : 'Team'}</span>
-          </button>
-          <button onClick={() => setCurrentPage('dashboard')} className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl transition-all ${currentPage === 'dashboard' ? 'bg-accent/10' : 'hover:bg-surface2/50'}`}>
-            <i className="fas fa-chart-line text-accent text-sm"></i>
-            <span className="text-[8px] font-bold text-accent">{lang === 'ar' ? 'التحكم' : 'Dashboard'}</span>
-          </button>
-          <button onClick={() => setCurrentPage('studio')} className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl transition-all ${currentPage === 'studio' ? 'bg-accent/10' : 'hover:bg-surface2/50'}`}>
-            <i className="fas fa-microphone text-green-400 text-sm"></i>
-            <span className="text-[8px] font-bold text-txt-muted">{lang === 'ar' ? 'الاستوديو' : 'Studio'}</span>
-          </button>
-          <button onClick={() => setCurrentPage('home')} className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-xl transition-all ${currentPage === 'home' ? 'bg-accent/10' : 'hover:bg-surface2/50'}`}>
-            <i className="fas fa-house text-cyan-400 text-sm"></i>
-            <span className="text-[8px] font-bold text-txt-muted">{lang === 'ar' ? 'الرئيسية' : 'Home'}</span>
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button type="button" onClick={() => setIsBatchOpen(true)} className="btn-tactile text-xs font-extrabold text-ink-secondary hover:text-signal inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <i className="fas fa-layer-group text-[11px]" />
+              <span className="hidden sm:inline">{lang === 'ar' ? 'بالجملة' : 'Batch'}</span>
+            </button>
+            <span className="h-3.5 w-[1px] bg-line" />
+            <button type="button" onClick={() => setIsPersonasOpen(true)} className="btn-tactile text-xs font-extrabold text-ink-secondary hover:text-signal inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <i className="fas fa-id-badge text-[11px]" />
+              <span className="hidden sm:inline">{lang === 'ar' ? 'شخصياتي' : 'Personas'}</span>
+            </button>
+            <span className="h-3.5 w-[1px] bg-line" />
+            <button type="button" onClick={() => setIsBackupOpen(true)} className="btn-tactile text-xs font-extrabold text-ink-secondary hover:text-signal inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <i className="fas fa-cloud-arrow-down text-[11px]" />
+              <span className="hidden sm:inline">{lang === 'ar' ? 'نسخة احتياطية' : 'Backup'}</span>
+            </button>
+            <span className="h-3.5 w-[1px] bg-line" />
+            <button type="button" onClick={toggleTheme} className="btn-tactile text-xs font-extrabold text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <i className={`fas ${theme === 'dark' ? 'fa-sun' : 'fa-moon'} text-[11px]`} />
+              <span className="hidden sm:inline">{theme === 'dark' ? (lang === 'ar' ? 'نهاري' : 'Light') : (lang === 'ar' ? 'ليلي' : 'Dark')}</span>
+            </button>
+            <span className="h-3.5 w-[1px] bg-line" />
+            <button type="button" onClick={() => setLang((l) => (l === 'en' ? 'ar' : 'en'))} className="btn-tactile text-xs font-extrabold text-ink-secondary hover:text-ink-primary whitespace-nowrap shrink-0">
+              {lang === 'ar' ? 'English' : 'العربية'}
+            </button>
+          </div>
         </div>
       </div>
 
-      {currentPage !== 'home' && <footer className="border-t border-border mt-8 py-4 text-center relative z-10"><p className="text-txt-muted text-xs">{lang === 'ar' ? 'تصميم' : 'Designed by'} <span className="text-cyan-400 font-bold">WAEL SAMIR</span> © 2025</p></footer>}
+      <main className="flex-1 w-full">
+        {activeTab === 'STUDIO' && (
+          <VoiceForm
+            onSubmit={handleGenerate}
+            onSubmitDialogue={handleGenerateDialogue}
+            onSubmitMultiDialogue={handleGenerateMultiDialogue}
+            onSubmitAbcVariants={handleGenerateAbcVariants}
+            isLoading={status === GenerationState.GENERATING}
+            lang={lang}
+            text={text}
+            onTextChange={setText}
+            selectedActorId={selectedActorId}
+            onSelectActorId={setSelectedActorId}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            selectedPresetId={selectedPresetId}
+            onSelectPresetId={setSelectedPresetId}
+            customTone={customTone}
+            onCustomToneChange={setCustomTone}
+            selectedDialect={selectedDialect}
+            onSelectDialect={setSelectedDialect}
+            bgTrack={bgTrack}
+            onBgTrackChange={setBgTrack}
+            bgVolume={bgVolume}
+            onBgVolumeChange={setBgVolume}
+            filterId={filterId}
+            onFilterIdChange={setFilterId}
+            masterEnabled={masterEnabled}
+            onMasterEnabledChange={setMasterEnabled}
+            previewText={previewText}
+            outroTag={outroTag}
+            favoriteActorIds={favoriteActorIds}
+            onToggleFavoriteActor={handleToggleFavoriteActor}
+            dictionaryRules={dictionaryRules}
+            onOpenDictionary={() => setIsDictionaryOpen(true)}
+            onOpenBatch={() => setIsBatchOpen(true)}
+            onOpenPersonas={() => setIsPersonasOpen(true)}
+            onApplyTemplate={handleApplyTemplate}
+            onOpenTemplatesTab={() => setActiveTab('TEMPLATES')}
+            textareaRef={scriptTextareaRef}
+          >
+            <ResultsView
+              history={history}
+              folders={folders}
+              onCreateFolder={handleCreateFolder}
+              onMoveToFolder={handleMoveToFolder}
+              onImportAudioFile={handleImportAudioFile}
+              onDelete={handleDelete}
+              onToggleFavorite={handleToggleFavoriteRecording}
+              onSaveMerged={handleSaveMerged}
+              lang={lang}
+              mode="inline"
+            />
+          </VoiceForm>
+        )}
+
+        {activeTab === 'TEMPLATES' && <TemplatesSection lang={lang} mode="page" onApplyTemplate={handleApplyTemplate} />}
+
+        {activeTab === 'VOICES' && (
+          <VoiceLibraryView
+            selectedActorId={selectedActorId}
+            onSelectActor={handleSelectActorFromLibrary}
+            selectedDialect={selectedDialect}
+            previewText={previewText}
+            favoriteActorIds={favoriteActorIds}
+            onToggleFavoriteActor={handleToggleFavoriteActor}
+            dictionaryRules={dictionaryRules}
+            onOpenDictionary={() => setIsDictionaryOpen(true)}
+            lang={lang}
+          />
+        )}
+
+        {activeTab === 'RECORDINGS' && (
+          <ResultsView
+            history={history}
+            folders={folders}
+            onCreateFolder={handleCreateFolder}
+            onMoveToFolder={handleMoveToFolder}
+            onImportAudioFile={handleImportAudioFile}
+            onDelete={handleDelete}
+            onToggleFavorite={handleToggleFavoriteRecording}
+            onSaveMerged={handleSaveMerged}
+            onClearAll={handleClearAll}
+            onGoToStudio={handleJumpToStudio}
+            lang={lang}
+            mode="archive"
+          />
+        )}
+      </main>
+
+      <footer className="mt-12 border-t border-line">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-bold text-ink-muted">
+          <div className="flex items-center gap-2">
+            <span>{lang === 'ar' ? 'ستوديو مصري للأصوات' : 'Masri Voice Studio'}</span>
+            <span>·</span>
+            <span>{lang === 'ar' ? 'توليد صوتي باللهجة المصرية' : 'Egyptian Arabic Voice Synthesis'}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span>Wael Samir</span>
+            <span>·</span>
+            <span className="font-mono tabular-nums">2025</span>
+          </div>
+        </div>
+      </footer>
+
+      {isDictionaryOpen && (
+        <DictionaryModal
+          lang={lang}
+          rules={dictionaryRules}
+          onChangeRules={handleChangeDictionaryRules}
+          previewText={previewText}
+          onChangePreviewText={handleChangePreviewText}
+          outroTag={outroTag}
+          onChangeOutroTag={handleChangeOutroTag}
+          onClose={() => setIsDictionaryOpen(false)}
+        />
+      )}
+
+      {isBatchOpen && (
+        <BatchModal
+          lang={lang}
+          defaultActorId={selectedActorId}
+          defaultDialect={selectedDialect}
+          defaultFilterId={filterId}
+          defaultMasterEnabled={masterEnabled}
+          folders={folders}
+          dictionaryRules={dictionaryRules}
+          onBatchItemCreated={handleBatchItemCreated}
+          onClose={() => setIsBatchOpen(false)}
+        />
+      )}
+
+      {isPersonasOpen && (
+        <PersonasModal
+          lang={lang}
+          personas={personas}
+          currentConfig={{
+            actorId: selectedActorId,
+            dialect: selectedDialect,
+            presetId: selectedPresetId,
+            customTone,
+            bgTrack,
+            bgVolume,
+            filterId,
+            masterEnabled,
+          }}
+          onSavePersona={handleSavePersona}
+          onApplyPersona={handleApplyPersona}
+          onDeletePersona={handleDeletePersona}
+          onClose={() => setIsPersonasOpen(false)}
+        />
+      )}
+
+      {isBackupOpen && (
+        <BackupModal
+          lang={lang}
+          recordingCount={history.length}
+          folderCount={folders.length}
+          personaCount={personas.length}
+          ruleCount={dictionaryRules.length}
+          onBackupRestored={handleBackupRestored}
+          onClose={() => setIsBackupOpen(false)}
+        />
+      )}
     </div>
   );
 };

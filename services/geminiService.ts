@@ -1,19 +1,35 @@
+import { VoicePreset, VoiceActor, DialectId, DialogueTurn, PronunciationRule } from "../types";
 
-import { GoogleGenAI, GenerateContentResponse, Modality } from "@google/genai";
-import { VoicePreset, VoiceActor } from "../types";
-
-// Get API key - supports both Vite (import.meta.env) and Node (process.env)
-const getApiKey = (): string => {
-  // Try Vite env first
-  const viteKey = (import.meta.env as any)?.VITE_GEMINI_API_KEY;
-  // Try process.env for older setups
-  const nodeKey = process.env?.GEMINI_API_KEY || process.env?.API_KEY;
-  // Try localStorage as fallback for browser input
-  const storedKey = localStorage.getItem('masri-gemini-api-key');
-  return viteKey || nodeKey || storedKey || '';
+// Helper: Apply custom brand pronunciation dictionary rules to script text
+export const applyPronunciationDictionary = (
+  text: string,
+  rules: PronunciationRule[]
+): string => {
+  if (!rules || rules.length === 0) return text;
+  let result = text;
+  for (const rule of rules) {
+    const word = rule.word.trim();
+    const pron = rule.pronunciation.trim();
+    if (!word || !pron) continue;
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'gi');
+    result = result.replace(regex, pron);
+  }
+  return result;
 };
 
-// Helper to convert PCM to WAV
+// Helper: Convert base64 audio string into Blob & Object URL
+const base64AudioToBlobResult = (base64: string, mimeType: string = 'audio/wav'): { blob: Blob; url: string } => {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType });
+  return { blob, url: URL.createObjectURL(blob) };
+};
+
+// Helper to convert PCM to WAV (kept for client-side audio utilities)
 export const pcmToWav = (pcmData: Uint8Array, sampleRate: number = 24000): Blob => {
   const numChannels = 1;
   const bitsPerSample = 16;
@@ -28,7 +44,7 @@ export const pcmToWav = (pcmData: Uint8Array, sampleRate: number = 24000): Blob 
   writeString(view, 8, 'WAVE');
   writeString(view, 12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); 
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);
@@ -45,238 +61,278 @@ const writeString = (view: DataView, offset: number, string: string) => {
   for (let i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
 };
 
-// Retry Helper with Exponential Backoff
-const retryWithBackoff = async <T>(fn: () => Promise<T>, retries = 3, delay = 1000): Promise<T> => {
-  try {
-    return await fn();
-  } catch (error: any) {
-    const msg = error.message || error.toString() || JSON.stringify(error);
-    const isQuota = msg.includes('429') || msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED');
-    const isServerOverload = msg.includes('503') || msg.includes('overloaded');
-    
-    if (retries > 0 && (isQuota || isServerOverload)) {
-      // Wait for delay then retry
-      await new Promise(resolve => setTimeout(resolve, delay));
-      return retryWithBackoff(fn, retries - 1, delay * 2);
-    }
-    throw error;
-  }
-};
-
-const handleGeminiError = (error: any) => {
-  console.error("Gemini API Error:", error);
-  const msg = error.message || error.toString();
-  
-  if (msg.includes('429') || msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED')) {
-    throw new Error("⚠️ Usage Limit Exceeded (429). Please wait a minute or check your API plan.");
-  }
-  if (msg.includes('500') || msg.includes('internal')) {
-     throw new Error("⚠️ AI Service Busy. Please try again.");
-  }
-  throw new Error(`AI Error: ${msg.substring(0, 50)}...`);
-};
-
 /**
- * Generates a creative text script based on a topic
+ * Generates a creative text script based on a topic and selected dialect via server API
  */
 export const generateTextScript = async (
-  topic: string, 
+  topic: string,
   length: 'SHORT' | 'MEDIUM' | 'LONG',
-  lang: 'en' | 'ar'
+  lang: 'en' | 'ar',
+  dialect: DialectId = 'cairo'
 ): Promise<string> => {
-  const apiKey = getApiKey();
-  if (!apiKey) throw new Error("API Key is missing. Please set VITE_GEMINI_API_KEY in your environment variables.");
-  const ai = new GoogleGenAI({ apiKey });
+  const response = await fetch('/api/gemini/generate-script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic, length, lang, dialect }),
+  });
 
-  const lengthInstruction = {
-    'SHORT': '1-2 sentences, catchy and punchy.',
-    'MEDIUM': '2-4 sentences, engaging flow.',
-    'LONG': 'A full detailed monologue or story.'
-  }[length];
+  const data = await response.json().catch(() => ({}));
 
-  const prompt = `
-    Act as a professional Egyptian Creative Copywriter.
-    Write a script in authentic Egyptian Arabic (Ammiya) about: "${topic}".
-    Length: ${lengthInstruction}
-    
-    IMPORTANT: 
-    - Insert natural pauses using "..." and commas.
-    - Add emotion markers like (ضحكة) or (تنهيدة) if appropriate.
-    - Use expressive punctuation (! ؟ -).
-    - Return ONLY the script text.
-  `;
-
-  try {
-    const response = await retryWithBackoff<GenerateContentResponse>(() => ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: [{ parts: [{ text: prompt }] }],
-    }));
-
-    const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
-    return text ? text.trim() : "";
-  } catch (error) {
-    handleGeminiError(error);
-    return "";
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to generate text script');
   }
+
+  return (data.text || '').trim();
 };
 
 /**
- * Enhances existing text to match a specific character persona with dramatic markers
+ * Enhances existing text to match a specific character persona and dialect via server API
  */
 export const enhanceScriptWithActor = async (
   currentText: string,
   actor: VoiceActor,
-  lang: 'en' | 'ar'
+  lang: 'en' | 'ar',
+  dialect: DialectId = 'cairo'
 ): Promise<string> => {
-  const apiKey2 = getApiKey();
-  if (!apiKey2) throw new Error("API Key is missing. Please set VITE_GEMINI_API_KEY in your environment variables.");
-  const ai = new GoogleGenAI({ apiKey: apiKey2 });
-
-  const prompt = `
-    Rewrite and ENHANCE the following text for a cinematic voice performance in Egyptian Arabic.
-    Target Character: ${actor.name} (${actor.description})
-    
-    Original Text: "${currentText}"
-    
-    INSTRUCTIONS FOR ENHANCEMENT:
-    1. PUNCTUATION: Add lots of "..." for dramatic pauses, "," for breathing, and "-" for sudden shifts.
-    2. EMOTION: Insert emotional cues between parentheses like (ضحكة خفيفة), (تنهيدة), (بصوت واثق), (بهمس) where it makes the performance better.
-    3. STYLE: Use "!" for excitement and "؟" for curiosity. Add repetitive words if it fits the Egyptian street style (e.g. "يعني.. يعني").
-    4. CHARACTER: Make the vocabulary match ${actor.nameAr}'s personality perfectly.
-    
-    Return ONLY the enhanced text. Do not add explanations.
-  `;
-
   try {
-    const response = await retryWithBackoff<GenerateContentResponse>(() => ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: [{ parts: [{ text: prompt }] }],
-    }));
-    
-    const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
-    return text ? text.trim() : currentText;
+    const response = await fetch('/api/gemini/enhance-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentText, actor, lang, dialect }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      console.warn("Enhancement skipped due to server error:", data.error);
+      return currentText;
+    }
+
+    return (data.text || currentText).trim();
   } catch (error) {
-    console.warn("Enhancement skipped due to error:", error);
-    return currentText; 
+    console.warn("Enhancement skipped due to network error:", error);
+    return currentText;
   }
 };
 
 /**
- * AI Assistant Chat - General conversation with Gemini
+ * Applies smart Arabic diacritics (تشكيل ذكي) to clarify difficult words for TTS
  */
-export const chatWithAI = async (
-  messages: { role: string; content: string }[],
-  lang: 'en' | 'ar'
-): Promise<{ text: string; suggestions: string[] }> => {
-  const apiKey = getApiKey();
-  if (!apiKey) throw new Error("API Key is missing.");
-  const ai = new GoogleGenAI({ apiKey });
+export const applySmartTashkeel = async (
+  text: string,
+  dialect: DialectId = 'cairo'
+): Promise<string> => {
+  const response = await fetch('/api/gemini/tashkeel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, dialect }),
+  });
 
-  const systemPrompt = lang === 'ar'
-    ? `أنت مساعد ذكي في تطبيق "ستوديو مصر" لتوليد الأصوات بالذكاء الاصطناعي. 
-    مهمتك: مساعدة المستخدم في كتابة الإعلانات، تحسين النصوص، اقتراح نبرات صوتية، والإجابة عن أسئلة.
-    رد دائماً بالعربية المصرية (عامية). كن ودوداً ومفيداً.
-    بعد كل رد، اقترح 3 أسئلة يمكن للمستخدم أن يسألها.
-    أجب بشكل مختصر ومفيد (2-4 جمل كحد أقصى).`
-    : `You are a helpful AI assistant in "MASRI Studio" - an AI voice generation app.
-    Help users write ads, improve scripts, suggest voice tones, and answer questions.
-    Keep responses short and useful (2-4 sentences max).
-    After each reply, suggest 3 follow-up questions.`;
-
-  const contents = [
-    { role: 'user', parts: [{ text: systemPrompt }] },
-    { role: 'model', parts: [{ text: lang === 'ar' ? 'أهلاً! أنا مساعدك الذكي في ستوديو مصر. إزاي أقدر أساعدك؟' : 'Hello! I\'m your AI assistant at MASRI Studio. How can I help?' }] },
-    ...messages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] }))
-  ];
-
-  try {
-    const response = await retryWithBackoff<GenerateContentResponse>(() => ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents,
-    }));
-
-    const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    
-    // Extract suggestions from the response
-    const suggestions: string[] = [];
-    const cleanedText = text.replace(/أسئلة مقترحة:?\s*\n?([\s\S]*)/i, (match, sugg) => {
-      sugg.split(/\n|[-•*]\s/).filter((s: string) => s.trim()).slice(0, 3).forEach((s: string) => suggestions.push(s.trim().replace(/^[-•*]\s*/, '')));
-      return '';
-    }).replace(/Suggested questions:?\s*\n?([\s\S]*)/i, (match, sugg) => {
-      sugg.split(/\n|[-•*]\s/).filter((s: string) => s.trim()).slice(0, 3).forEach((s: string) => suggestions.push(s.trim().replace(/^[-•*]\s*/, '')));
-      return '';
-    });
-
-    return { text: cleanedText.trim(), suggestions };
-  } catch (error) {
-    handleGeminiError(error);
-    return { text: '', suggestions: [] };
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to apply diacritics');
   }
+
+  return (data.text || text).trim();
 };
 
-export const generateSpeech = async (
-  text: string, 
+/**
+ * Generates speech audio via server API with explicit dialect control and returns Blob + Object URL
+ */
+export const generateSpeechWithBlob = async (
+  text: string,
   actor: VoiceActor,
   preset: VoicePreset | null,
-  customTone: string
+  customTone: string,
+  dialect: DialectId = 'cairo'
+): Promise<{ blob: Blob; url: string }> => {
+  const response = await fetch('/api/gemini/generate-speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, actor, preset, customTone, dialect }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.error || 'Audio generation failed on server');
+  }
+
+  if (!data.audioBase64) {
+    throw new Error('Audio generation failed: No audio data returned from server.');
+  }
+
+  return base64AudioToBlobResult(data.audioBase64, data.mimeType || 'audio/wav');
+};
+
+/**
+ * Generates speech audio and returns only a playable Object URL (convenience wrapper)
+ */
+export const generateSpeech = async (
+  text: string,
+  actor: VoiceActor,
+  preset: VoicePreset | null,
+  customTone: string,
+  dialect: DialectId = 'cairo'
 ): Promise<string> => {
-  const apiKey3 = getApiKey();
-  if (!apiKey3) throw new Error("API Key is missing. Please set VITE_GEMINI_API_KEY in your environment variables.");
-  const ai = new GoogleGenAI({ apiKey: apiKey3 });
-  const geminiModelName = actor.geminiModel;
+  const result = await generateSpeechWithBlob(text, actor, preset, customTone, dialect);
+  return result.url;
+};
 
-  let styleDescription = "Natural";
-  if (customTone && customTone.trim().length > 0) {
-    styleDescription = customTone;
-  } else if (preset) {
-    styleDescription = preset.systemPrompt;
+/**
+ * Generates a dual-speaker dialogue WAV audio via server API
+ */
+export const generateDialogueSpeech = async (
+  turns: DialogueTurn[],
+  actorA: VoiceActor,
+  actorB: VoiceActor,
+  dialectA: DialectId,
+  dialectB: DialectId,
+  toneA: string,
+  toneB: string
+): Promise<{ blob: Blob; url: string }> => {
+  const response = await fetch('/api/gemini/generate-dialogue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ turns, actorA, actorB, dialectA, dialectB, toneA, toneB }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.error || 'Dialogue generation failed on server');
   }
 
-  // The model works better if we tell it the markers like (ضحكة) are instructions
-  const prompt = `Perform the following Egyptian script. 
-  Follow the punctuation like '...' for pauses and (action) for emotions. 
-  Tone: ${styleDescription}.
-  
-  Script: "${text}"`;
-
-  try {
-    const response = await retryWithBackoff<GenerateContentResponse>(() => ai.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
-      contents: [{ parts: [{ text: prompt }] }],
-      config: {
-        responseModalities: [Modality.AUDIO], 
-        speechConfig: {
-          voiceConfig: { 
-            prebuiltVoiceConfig: { voiceName: geminiModelName } 
-          },
-        },
-      },
-    }));
-
-    const candidate = response.candidates?.[0];
-    const contentPart = candidate?.content?.parts?.[0];
-
-    if (contentPart?.text) {
-        throw new Error(`Model Error: ${contentPart.text}`);
-    }
-
-    const base64 = contentPart?.inlineData?.data;
-    if (!base64) throw new Error("Audio generation failed: No audio data returned.");
-
-    const binaryString = atob(base64);
-    const bytes = new Uint8Array(binaryString.length);
-    for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
-    
-    // Convert to Base64 Data URL so audio persists across sessions
-    const wavBlob = pcmToWav(bytes, 24000);
-    return new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.readAsDataURL(wavBlob);
-    });
-    
-  } catch (error) {
-    handleGeminiError(error);
-    return "";
+  if (!data.audioBase64) {
+    throw new Error('Dialogue generation failed: No audio data returned.');
   }
+
+  return base64AudioToBlobResult(data.audioBase64, data.mimeType || 'audio/wav');
+};
+
+/**
+ * Transcribes a recorded microphone audio Blob into colloquial Egyptian Arabic script via server API
+ */
+export const transcribeAudioBlob = async (
+  audioBlob: Blob,
+  dialect: DialectId = 'cairo'
+): Promise<string> => {
+  const arrayBuffer = await audioBlob.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const audioBase64 = btoa(binary);
+
+  const response = await fetch('/api/gemini/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      audioBase64,
+      mimeType: audioBlob.type || 'audio/webm',
+      dialect,
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Transcription failed');
+  }
+
+  return (data.text || '').trim();
+};
+
+/**
+ * Generates a full structured dual-speaker dialogue scene via server API
+ */
+export const generateDialogueScript = async (
+  topic: string,
+  length: 'SHORT' | 'MEDIUM' | 'LONG',
+  actorAName: string,
+  actorBName: string,
+  dialectA: DialectId,
+  dialectB: DialectId
+): Promise<{ turns: DialogueTurn[]; bgTrack: string }> => {
+  const response = await fetch('/api/gemini/generate-dialogue-script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic, length, actorAName, actorBName, dialectA, dialectB }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to generate dialogue scene');
+  }
+
+  return {
+    turns: Array.isArray(data.turns) ? data.turns : [],
+    bgTrack: data.bgTrack || 'podcast_warm',
+  };
+};
+
+/**
+ * Generates multi-speaker (2 to 4 actors) audio drama WAV via server API
+ */
+export const generateMultiSpeakerSpeech = async (
+  turns: DialogueTurn[],
+  speakers: Array<{ key: string; actor: VoiceActor; dialect: DialectId; tone: string }>
+): Promise<{ blob: Blob; url: string }> => {
+  const response = await fetch('/api/gemini/generate-dialogue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ turns, speakers }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Multi-speaker generation failed');
+  }
+  if (!data.audioBase64) {
+    throw new Error('No audio returned for drama scene.');
+  }
+  return base64AudioToBlobResult(data.audioBase64, data.mimeType || 'audio/wav');
+};
+
+/**
+ * Rewrites script to fit an exact target duration (15s / 30s / 60s)
+ */
+export const fitScriptToDuration = async (
+  text: string,
+  targetSeconds: 15 | 30 | 60,
+  dialect: DialectId = 'cairo'
+): Promise<string> => {
+  const response = await fetch('/api/gemini/fit-duration', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, targetSeconds, dialect }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to fit duration');
+  }
+  return (data.text || text).trim();
+};
+
+/**
+ * Generates Egyptian Arabic hook title, social caption, and hashtags for Reels/TikTok/Shorts
+ */
+export const generateSocialCaption = async (
+  text: string,
+  dialect: DialectId = 'cairo'
+): Promise<{ title: string; caption: string; hashtags: string[] }> => {
+  const response = await fetch('/api/gemini/social-caption', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, dialect }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Failed to generate caption');
+  }
+  return {
+    title: data.title || '',
+    caption: data.caption || '',
+    hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
+  };
 };

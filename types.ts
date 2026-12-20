@@ -258,9 +258,9 @@ export const VOICE_PRESETS: VoicePreset[] = [
   { id: 'p_ads_18', label: 'Promotional 18', labelAr: 'إعلاني ١٨', icon: 'fa-forward', category: 'ADS', systemPrompt: 'A high-energy, quick-tempo commercial voice delivered in a confident Egyptian accent. It’s sharp, engaging, and persuasive, designed to spark interest instantly and drive immediate action.' },
 
   // ================= GENERAL =================
-  { id: 'p_natural', label: 'Natural', labelAr: 'طبيعي', icon: 'fa-user', category: 'GENERAL', systemPrompt: 'natural and calm' },
-  { id: 'p_formal', label: 'Formal', labelAr: 'رسمي', icon: 'fa-tie', category: 'GENERAL', systemPrompt: 'very formal and polite, suitable for business or news' },
-  { id: 'p_promo', label: 'Promo', labelAr: 'إعلان حماسي', icon: 'fa-bullhorn', category: 'GENERAL', systemPrompt: 'professional, energetic and persuasive commercial voice' },
+  { id: 'p_natural', label: 'Natural', labelAr: 'طبيعي', icon: 'fa-user', category: 'GENERAL', systemPrompt: 'natural, relaxed, everyday colloquial Egyptian Arabic (Cairo Ammiya)' },
+  { id: 'p_formal', label: 'Formal', labelAr: 'رسمي', icon: 'fa-tie', category: 'GENERAL', systemPrompt: 'polite, polished, professional spoken Egyptian Arabic (educated Cairo Ammiya suitable for business — NOT Modern Standard Fusha)' },
+  { id: 'p_promo', label: 'Promo', labelAr: 'إعلان حماسي', icon: 'fa-bullhorn', category: 'GENERAL', systemPrompt: 'professional, energetic and persuasive commercial voice in authentic colloquial Egyptian Arabic (Ammiya)' },
   { id: 'p_whisper', label: 'Whisper', labelAr: 'همس', icon: 'fa-comment-slash', category: 'GENERAL', systemPrompt: 'soft whispering, as if sharing a secret' },
   { id: 'p_shout', label: 'Shouting', labelAr: 'زعيق', icon: 'fa-bullhorn', category: 'GENERAL', systemPrompt: 'shouting loudly and angrily' },
   { id: 'p_fast', label: 'Fast Talker', labelAr: 'سريع جداً', icon: 'fa-bolt', category: 'GENERAL', systemPrompt: 'speaking very fast, like someone in a hurry' },
@@ -342,86 +342,158 @@ export const VOICE_PRESETS: VoicePreset[] = [
   { id: 'p_clown', label: 'Clown', labelAr: 'مهرج', icon: 'fa-masks-theater', category: 'COMEDY', systemPrompt: 'circus clown. Exaggerated high pitch, silly' },
 ];
 
+export type DialectId =
+  | 'cairo'
+  | 'saidi'
+  | 'alex'
+  | 'fallahi'
+  | 'gulf'
+  | 'levantine'
+  | 'fusha';
+
+export interface DialectOption {
+  id: DialectId;
+  labelAr: string;
+  labelEn: string;
+  shortAr: string;
+  shortEn: string;
+  languageCode: string;
+}
+
+export const DIALECT_OPTIONS: DialectOption[] = [
+  { id: 'cairo', labelAr: 'عامية قاهرية (مصري)', labelEn: 'Cairo Egyptian', shortAr: 'قاهري', shortEn: 'Cairo', languageCode: 'ar-EG' },
+  { id: 'saidi', labelAr: 'صعيدي (جنوب مصر)', labelEn: 'Upper Egyptian (Saidi)', shortAr: 'صعيدي', shortEn: 'Saidi', languageCode: 'ar-EG' },
+  { id: 'alex', labelAr: 'إسكندراني (بحري)', labelEn: 'Alexandrian', shortAr: 'إسكندراني', shortEn: 'Alex', languageCode: 'ar-EG' },
+  { id: 'fallahi', labelAr: 'فلاحي (الدلتا)', labelEn: 'Nile Delta Rural', shortAr: 'فلاحي', shortEn: 'Delta', languageCode: 'ar-EG' },
+  { id: 'gulf', labelAr: 'خليجي / سعودي', labelEn: 'Gulf Arabic', shortAr: 'خليجي', shortEn: 'Gulf', languageCode: 'ar-SA' },
+  { id: 'levantine', labelAr: 'شامي (لبناني / سوري)', labelEn: 'Levantine Arabic', shortAr: 'شامي', shortEn: 'Levantine', languageCode: 'ar-LB' },
+  { id: 'fusha', labelAr: 'عربية فصحى', labelEn: 'Modern Standard Arabic', shortAr: 'فصحى', shortEn: 'MSA', languageCode: 'ar-001' },
+];
+
+export type BackgroundTrackId = 'none' | 'ad_upbeat' | 'drama_pad' | 'comedy_pluck' | 'podcast_warm' | 'oriental_oud';
+
+export interface BackgroundTrackOption {
+  id: BackgroundTrackId;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+}
+
+export const BACKGROUND_TRACKS: BackgroundTrackOption[] = [
+  { id: 'none', labelAr: 'بدون موسيقى', labelEn: 'No Music', descAr: 'صوت صافي فقط', descEn: 'Clean voice only' },
+  { id: 'ad_upbeat', labelAr: 'إعلاني حماسي', labelEn: 'Upbeat Ad', descAr: 'إيقاع تجاري خفيف', descEn: 'Light commercial pulse' },
+  { id: 'drama_pad', labelAr: 'درامي سينمائي', labelEn: 'Cinematic Pad', descAr: 'خلفية وترية دافئة', descEn: 'Warm atmospheric chord' },
+  { id: 'comedy_pluck', labelAr: 'كوميدي خفيف', labelEn: 'Playful Light', descAr: 'نغمات مرحة وسريعة', descEn: 'Bouncy comedic plucks' },
+  { id: 'podcast_warm', labelAr: 'بودكاست هادي', labelEn: 'Calm Podcast', descAr: 'أجواء لو-فاي مريحة', descEn: 'Soft lo-fi warmth' },
+  { id: 'oriental_oud', labelAr: 'شرقي / رمضاني', labelEn: 'Oriental Warm', descAr: 'مقام حجازي هادي', descEn: 'Gentle Hijaz drone' },
+];
+
+export type VoiceFilterId = 'clean' | 'warm_mic' | 'radio' | 'telephone' | 'hall';
+
+export interface VoiceFilterOption {
+  id: VoiceFilterId;
+  labelAr: string;
+  labelEn: string;
+}
+
+export const VOICE_FILTERS: VoiceFilterOption[] = [
+  { id: 'clean', labelAr: 'صافي طبيعي', labelEn: 'Clean Studio' },
+  { id: 'warm_mic', labelAr: 'ميكروفون بودكاست دافئ', labelEn: 'Warm Broadcast Mic' },
+  { id: 'radio', labelAr: 'راديو قديم', labelEn: 'Vintage Radio' },
+  { id: 'telephone', labelAr: 'مكالمة تليفون', labelEn: 'Phone Call' },
+  { id: 'hall', labelAr: 'صدى قاعة سينمائية', labelEn: 'Cinematic Hall' },
+];
+
+export type SfxId = 'none' | 'whoosh' | 'ding' | 'boom' | 'applause' | 'pop' | 'chime';
+
+export interface SfxOption {
+  id: SfxId;
+  labelAr: string;
+  labelEn: string;
+}
+
+export const SFX_OPTIONS: SfxOption[] = [
+  { id: 'none', labelAr: 'بدون مؤثر', labelEn: 'No SFX' },
+  { id: 'whoosh', labelAr: 'انتقال Whoosh', labelEn: 'Whoosh Transition' },
+  { id: 'ding', labelAr: 'جرس تنبيه', labelEn: 'Bell Ding' },
+  { id: 'boom', labelAr: 'بداية سينمائية Boom', labelEn: 'Cinematic Boom' },
+  { id: 'applause', labelAr: 'تصفيق جمهور', labelEn: 'Applause' },
+  { id: 'pop', labelAr: 'نقرة Pop', labelEn: 'Pop Click' },
+  { id: 'chime', labelAr: 'نغمة نجاح Chime', labelEn: 'Success Chime' },
+];
+
+export interface VoicePersona {
+  id: string;
+  name: string;
+  actorId: string;
+  dialect: DialectId;
+  presetId: string | null;
+  customTone: string;
+  speed: number;
+  pitch: number;
+  bgTrack: BackgroundTrackId;
+  bgVolume: number;
+  filterId: VoiceFilterId;
+  masterEnabled: boolean;
+}
+
+export interface StudioFolder {
+  id: string;
+  name: string;
+}
+
+export type SpeakerKey = 'A' | 'B' | 'C' | 'D';
+
+export interface DialogueSpeakerConfig {
+  key: SpeakerKey;
+  actorId: string;
+  dialect: DialectId;
+  tone: string;
+}
+
+export interface DialogueTurn {
+  id: string;
+  speaker: SpeakerKey;
+  text: string;
+}
+
+export interface PronunciationRule {
+  id: string;
+  word: string;
+  pronunciation: string;
+}
+
 export interface GeneratedSpeech {
   id: string;
   text: string;
   actor: VoiceActor;
+  secondActor?: VoiceActor;
+  castSummary?: string;
   preset: VoicePreset | null; // null if custom
-  customTone?: string; 
-  audioUrl?: string; 
+  customTone?: string;
+  dialect?: DialectId;
+  secondDialect?: DialectId;
+  audioUrl?: string;
   timestamp: number;
-  folder?: string;
-  shared?: boolean;
-}
-
-// ============ VOICE CLONING ============
-export interface ClonedVoice {
-  id: string;
-  name: string;
-  sampleDataUrl: string; // Base64 of uploaded sample
-  createdAt: number;
-  status: 'processing' | 'ready' | 'error';
-}
-
-// ============ AI ASSISTANT ============
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: number;
-  suggestions?: string[];
-}
-
-// ============ TEAM WORKSPACE ============
-export type TeamRole = 'admin' | 'editor' | 'viewer';
-
-export interface TeamMember {
-  id: string;
-  username: string;
-  nameAr: string;
-  role: TeamRole;
-  avatar?: string;
-  joinedAt: number;
-  generations: number;
-}
-
-export interface Team {
-  id: string;
-  name: string;
-  ownerId: string;
-  members: TeamMember[];
-  createdAt: number;
-  maxMembers: number;
-}
-
-// ============ SUBSCRIPTIONS ============
-export type PlanType = 'free' | 'pro' | 'business';
-export type PaymentMethod = 'visa' | 'vodafone_cash' | 'fawry' | 'instapay';
-
-export interface PlanFeature {
-  key: string;
-  label: string;
-  labelAr: string;
-  free: string;
-  pro: string;
-  business: string;
-}
-
-export interface UserSubscription {
-  plan: PlanType;
-  generationsToday: number;
-  generationsLimit: number;
-  expiresAt?: number;
-  paymentMethod?: PaymentMethod;
-  teamId?: string;
-}
-
-// ============ FOLDERS ============
-export interface Folder {
-  id: string;
-  name: string;
-  nameAr: string;
-  color: string;
-  icon: string;
-  createdAt: number;
+  isFavorite?: boolean;
+  isDialogue?: boolean;
+  isMerged?: boolean;
+  isImported?: boolean;
+  folderId?: string;
+  bgTrack?: BackgroundTrackId;
+  bgVolume?: number;
+  filterId?: VoiceFilterId;
+  sfxStart?: SfxId;
+  sfxEnd?: SfxId;
+  masterEnabled?: boolean;
+  noiseClean?: boolean;
+  eqBass?: number;
+  eqMid?: number;
+  eqTreble?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  speed?: number;
+  pitch?: number;
+  takeVariant?: string;
 }
